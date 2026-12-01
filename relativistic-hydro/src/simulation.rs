@@ -3,7 +3,7 @@ This file contains all the simulation functions and datatypes used
 in the general relativistic hydrocode.
 
 Author: Brayden JoHantgen
-Last Update: 11/18/26
+Last Update: 11/30/26
 */
 
 ////////////
@@ -283,11 +283,12 @@ pub fn boundary_conds(prims: &mut Primitives, init_conds: &InitConds, drive: &Dr
 
     // left boundary
     for i in 0..inner_active {
-        prims.p[i] = init_conds.p.0;
-        prims.rho[i] = init_conds.rho.0;
-        prims.v1[i] = init_conds.v1.0;
-        prims.v2[i] = init_conds.v2.0;
-        prims.v3[i] = init_conds.v3.0;
+        let j = 2 * inner_active - 1 - i;
+        prims.p[i]   =  prims.p[j];
+        prims.rho[i] =  prims.rho[j];
+        prims.v1[i]  = -prims.v1[j];
+        prims.v2[i]  =  prims.v2[j];
+        prims.v3[i]  =  prims.v3[j];
     }
     // right boundary
     for i in outer_active..n_cells {
@@ -298,6 +299,11 @@ pub fn boundary_conds(prims: &mut Primitives, init_conds: &InitConds, drive: &Dr
         prims.v3[i] = init_conds.v3.1;
     }
 }
+
+/////////////////////////////////////////
+// Newton-Raphson Root Finder Functions
+/////////////////////////////////////////
+
 
 
 //////////////////////////////////
@@ -383,7 +389,7 @@ pub fn godonov(prims: &Primitives, init_conds: &InitConds, drive: &Driver) -> Ve
 /// Output:
 ///     l_vec (Conserved): this is the l function used to update the conserved variables.
 /// Description:
-///     This function uses the cell_width, godonov, and source functions to calculate the l_functions
+///     This function uses the cell_width, godonov, and geometric_source functions to calculate the l_functions
 ///     to update the conserved variables.
 pub fn l_function(prims: &Primitives, init_conds: &InitConds, drive: &Driver) -> Conserved {
     let n = prims.p.len() as usize;
@@ -418,11 +424,13 @@ pub fn l_function(prims: &Primitives, init_conds: &InitConds, drive: &Driver) ->
     }
 
     for i in left_bound..right_bound {
-        l_rho[i] =  - (f_vec[i].0 - f_vec[i-1].0) / dr;
-        l_m1[i]  =  - (f_vec[i].1 - f_vec[i-1].1) / dr;
-        l_m2[i]  =  - (f_vec[i].2 - f_vec[i-1].2) / dr;
-        l_m3[i]  =  - (f_vec[i].3 - f_vec[i-1].3) / dr;
-        l_e[i]   =  - (f_vec[i].4 - f_vec[i-1].4) / dr;
+        let s = physics::geometric_source(prims, init_conds.adiabatic_index, i, drive);
+
+        l_rho[i] =  s.0 - (f_vec[i].0 - f_vec[i-1].0) / dr;
+        l_m1[i]  =  s.1 - (f_vec[i].1 - f_vec[i-1].1) / dr;
+        l_m2[i]  =  s.2 - (f_vec[i].2 - f_vec[i-1].2) / dr;
+        l_m3[i]  =  s.3 - (f_vec[i].3 - f_vec[i-1].3) / dr;
+        l_e[i]   =  s.4 - (f_vec[i].4 - f_vec[i-1].4) / dr;
     }
 
     let l_vec = Conserved{
@@ -622,7 +630,7 @@ pub fn rk_step(prims: &Primitives, cons: &Conserved, init_conds: &InitConds, dri
 ///     A file containing the recorded values
 /// Description:
 ///     This function writes the number of cells, grid range, and all primitive variables into txt files for plotting.
-pub fn write_checkpoint(prims: &Primitives, drive: &Driver, t: f64, check_count: i64) -> Result<(), Box<dyn std::error::Error>> {
+pub fn write_checkpoint(init_conds: &InitConds, prims: &Primitives, drive: &Driver, t: f64, check_count: i64) -> Result<(), Box<dyn std::error::Error>> {
     let file_num = check_count.to_string();
     let file_type = ".txt".to_string();
     let file_name = format!("{}{}", file_num, file_type);
@@ -681,6 +689,20 @@ pub fn write_checkpoint(prims: &Primitives, drive: &Driver, t: f64, check_count:
     writeln!(writer, "{}", v1_string)?;
     writeln!(writer, "{}", v2_string)?;
     writeln!(writer, "{}", v3_string)?;
+
+    if check_count == 0 {
+        let a_fill = format!("{} {}", "adiabatic_index:".to_string(), &(init_conds.adiabatic_index.to_string()+&" ".to_string()));
+        let dis_fill = format!("{} {}", "discontinuity:".to_string(), &(init_conds.discontinuity.to_string()+&" ".to_string()));
+        let bh_fill = format!("{} {}", "black_hole_mass:".to_string(), &(init_conds.bh_mass.to_string()+&" ".to_string()));
+        let soft_fill = format!("{} {}", "softness:".to_string(), &(init_conds.softness.to_string()+&" ".to_string()));
+        let length_fill = format!("{} {}", "length:".to_string(), &(init_conds.length.to_string()+&" ".to_string()));
+
+        writeln!(writer, "{}", a_fill)?;
+        writeln!(writer, "{}", dis_fill)?;
+        writeln!(writer, "{}", bh_fill)?;
+        writeln!(writer, "{}", soft_fill)?;
+        writeln!(writer, "{}", length_fill)?;
+    }
 
     writer.flush()?;
     

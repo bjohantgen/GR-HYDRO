@@ -3,13 +3,15 @@ This file contains all the physics equations used in the general
 relativistic hydrocode. The characteristic values are:
 
 Author: Brayden JoHantgen
-Last Update: 11/16/26
+Last Update: 11/30/26
 */
 
 ////////////
 // Imports
 ////////////
 use std::f64::consts::PI;
+
+use crate::simulation;
 
 use crate::simulation::Cell5;
 use crate::simulation::Primitives;
@@ -69,6 +71,21 @@ pub fn total_energy(prim: Cell5, a_ind: f64) -> f64 {
 //////////////////////////////////////////
 // Defining Position Dependent Functions
 //////////////////////////////////////////
+
+/// Input:
+///     i (usize): the index of the cell
+///     drive (&Driver): the simulation parameters
+/// Output:
+///     r (f64): the radial distance of the chosen cell
+/// Description:
+///     This function takes index of a cell and calculates its radial
+///     distance from the left side.
+pub fn radial_distance(i: usize, drive: &Driver) -> f64 {
+    let dr = simulation::cell_width(drive);
+
+    let r = drive.r_range.0 + ((i as f64) - ((drive.n_ghost / 2) as f64) + 0.5) * dr;
+    r
+}
 
 //////////////////////////////////////////////////////////////
 // Conserved Variable and Primitive Variable Transformations
@@ -223,4 +240,29 @@ pub fn flux(prim: Cell5, a_ind: f64) -> Cell5 {
 
     let flux = (f0, f1, f2, f3, f4);
     flux
+}
+
+/// Input:
+///     prims (&Primitives): the grid containing all the primitive variables for each cell
+///     a_ind (f64): the adiabatic index of the gas
+///     i (usize): the index of the desired cell
+///     drive (&Driver): the simulation parameters
+/// Output:
+///     source (Cell5): the geometric source term
+/// Description:
+///     This function uses the cell_loc and radial_distance functions
+///     to calculate the source terms of a given cell.
+pub fn geometric_source(prims: &Primitives, a_ind: f64, i: usize, drive: &Driver) -> Cell5 {
+    let cell_prim = simulation::cell_loc(prims, i);
+    let r = radial_distance(i, drive);
+    let e = total_energy(cell_prim, a_ind);
+
+    let s0 = -2.0 * cell_prim.1 * cell_prim.2 / r;
+    let s1 = -2.0 * cell_prim.1 * cell_prim.2 * cell_prim.2 / r;
+    let s2 = 0.0;
+    let s3 = 0.0;
+    let s4 = -2.0 * cell_prim.2 * (e + cell_prim.0) / r;
+
+    let source = (s0, s1, s2, s3, s4);
+    source
 }

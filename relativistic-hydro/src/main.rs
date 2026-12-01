@@ -51,7 +51,7 @@ fn main() {
     let mut cons: simulation::Conserved;
     let mut dt: f64;
 
-    let _ = simulation::write_checkpoint(&prims, &drive, t, check_count);
+    let _ = simulation::write_checkpoint(&init_setup, &prims, &drive, t, check_count);
     check_count += 1;
 
     // Running the Simulation 
@@ -68,7 +68,7 @@ fn main() {
         step_count += 1;
 
         if t >= t_checkpoint {
-            let _ = simulation::write_checkpoint(&prims, &drive, t, check_count);
+            let _ = simulation::write_checkpoint(&init_setup, &prims, &drive, t, check_count);
             t_checkpoint += drive.checkpoint;
             check_count += 1;
         }
