@@ -3,7 +3,7 @@ This file contains all the simulation functions and datatypes used
 in the general relativistic hydrocode.
 
 Author: Brayden JoHantgen
-Last Update: 11/30/26
+Last Update: 12/1/26
 */
 
 ////////////
@@ -34,6 +34,7 @@ pub struct InitConds {
     pub v1: (f64, f64),
     pub v2: (f64, f64),
     pub v3: (f64, f64),
+    pub relativity: bool,
 }
 
 pub struct Driver {
@@ -283,20 +284,15 @@ pub fn boundary_conds(prims: &mut Primitives, init_conds: &InitConds, drive: &Dr
 
     // left boundary
     for i in 0..inner_active {
-        let j = 2 * inner_active - 1 - i;
-        prims.p[i]   =  prims.p[j];
-        prims.rho[i] =  prims.rho[j];
-        prims.v1[i]  = -prims.v1[j];
-        prims.v2[i]  =  prims.v2[j];
-        prims.v3[i]  =  prims.v3[j];
+        copy_cell(prims, inner_active, i);
     }
     // right boundary
     for i in outer_active..n_cells {
-        prims.p[i] = init_conds.p.1;
-        prims.rho[i] = init_conds.rho.1;
-        prims.v1[i] = init_conds.v1.1;
-        prims.v2[i] = init_conds.v2.1;
-        prims.v3[i] = init_conds.v3.1;
+        prims.p[i] = prims.p[outer_active - 1];
+        prims.rho[i] = prims.rho[outer_active - 1];
+        prims.v1[i] = prims.v1[outer_active - 1];
+        prims.v2[i] = prims.v2[outer_active - 1];
+        prims.v3[i] = prims.v3[outer_active - 1];
     }
 }
 
@@ -304,7 +300,42 @@ pub fn boundary_conds(prims: &mut Primitives, init_conds: &InitConds, drive: &Dr
 // Newton-Raphson Root Finder Functions
 /////////////////////////////////////////
 
+/// Input:
+/// Output:
+/// Description:
+pub fn pressure_root_finder(con: Cell5, a_ind: f64, p_guess: f64) -> f64 {
+    let d = con.0;
+    let s = (con.1 * con.1 + con.2 * con.2 + con.3 * con.3).sqrt();
+    let tau = con.4;
 
+    let gm = (a_ind - 1.0) / a_ind;
+
+    let p_min = 1e-12;
+
+    let mut loop_count = 0;
+
+    let mut p_new = p_guess.max(p_min);
+
+    while loop_count < 50 {
+        let term_sum = tau + p_new + d;
+        let v_sq = s * s / (term_sum * term_sum);
+        let root = (1.0 - v_sq).sqrt();
+
+        let function = gm * (term_sum * (1.0 - v_sq) - d * root) - p_new;
+        let derivative = gm * (1.0 + v_sq - d * s * s / (term_sum * term_sum * term_sum * root)) - 1.0;
+
+        let p_next = p_new - function / derivative;
+        let p_old = p_new;
+        p_new = p_next.max(p_min);
+
+        loop_count += 1;
+
+        if (p_new - p_old).abs() < 1e-12 * p_new {
+            break;
+        }
+    }
+    p_new
+}
 
 //////////////////////////////////
 // Defining HLL Solver Functions
@@ -318,12 +349,13 @@ pub fn boundary_conds(prims: &mut Primitives, init_conds: &InitConds, drive: &Dr
 ///     a_ind (f64): the adiabatic index of the gas
 ///     i_num1 (usize): the index of cell 2
 ///     i_num2 (usize): the index of cell 3
+///     rel (bool): true if the effects of relativity are desired
 /// Output:
 ///     hll (Cell5): the hll plm reconstructed hll flux between cells 2 and 3
 /// Description:
 ///     This function uses the plm_reconstruction, sound_speed, prim_to_con, flux, and tuple max functions
 ///     to calculate the hll flux.
-pub fn hll(prim_1: Cell5, prim_2: Cell5, prim_3: Cell5, prim_4: Cell5, a_ind: f64, i_num1: usize, i_num2: usize) -> Cell5 {
+pub fn hll(prim_1: Cell5, prim_2: Cell5, prim_3: Cell5, prim_4: Cell5, a_ind: f64, i_num1: usize, i_num2: usize, rel: bool) -> Cell5 {
     let p_l = plm_reconstruction(prim_2.0, prim_3.0, prim_4.0, prim_1.0, true);
     let rho_l = plm_reconstruction(prim_2.1, prim_3.1, prim_4.1, prim_1.1, true);
     let v1_l = plm_reconstruction(prim_2.2, prim_3.2, prim_4.2, prim_1.2, true);
@@ -339,17 +371,15 @@ pub fn hll(prim_1: Cell5, prim_2: Cell5, prim_3: Cell5, prim_4: Cell5, a_ind: f6
     let prim_l = (p_l, rho_l, v1_l, v2_l, v3_l);
     let prim_r = (p_r, rho_r, v1_r, v2_r, v3_r);
 
-    let cf_l = physics::sound_speed(prim_l, a_ind);
-    let plus_l = v1_l + cf_l;
-    let minus_l = v1_l - cf_l;
-    let u_l = physics::prim_to_con(prim_l, a_ind);
-    let f_l = physics::flux(prim_l, a_ind);
+    let cf_l = physics::sound_speed(prim_l, a_ind, rel);
+    let (minus_l, plus_l) = physics::wave_speed(v1_l, cf_l, rel);
+    let u_l = physics::prim_to_con(prim_l, a_ind, rel);
+    let f_l = physics::flux(prim_l, a_ind, rel);
 
-    let cf_r = physics::sound_speed(prim_r, a_ind);
-    let plus_r = v1_r + cf_r;
-    let minus_r = v1_r - cf_r;
-    let u_r = physics::prim_to_con(prim_r, a_ind);
-    let f_r = physics::flux(prim_r, a_ind);
+    let cf_r = physics::sound_speed(prim_r, a_ind, rel);
+    let (minus_r, plus_r) = physics::wave_speed(v1_r, cf_r, rel);
+    let u_r = physics::prim_to_con(prim_r, a_ind, rel);
+    let f_r = physics::flux(prim_r, a_ind, rel);
 
     let a_plus = tuple_max((0.0, plus_l, plus_r));
     let a_minus = tuple_max((0.0, -minus_l, -minus_r));
@@ -377,7 +407,7 @@ pub fn godonov(prims: &Primitives, init_conds: &InitConds, drive: &Driver) -> Ve
     let mut go = vec![(0.0, 0.0, 0.0, 0.0, 0.0); n-1];
 
     for i in 1..(n-2) {
-        go[i] = hll(cell_loc(prims, i-1), cell_loc(prims, i), cell_loc(prims, i+1), cell_loc(prims, i+2), init_conds.adiabatic_index, i, i+1);
+        go[i] = hll(cell_loc(prims, i-1), cell_loc(prims, i), cell_loc(prims, i+1), cell_loc(prims, i+2), init_conds.adiabatic_index, i, i+1, init_conds.relativity);
     }
     go
 }
@@ -424,7 +454,7 @@ pub fn l_function(prims: &Primitives, init_conds: &InitConds, drive: &Driver) ->
     }
 
     for i in left_bound..right_bound {
-        let s = physics::geometric_source(prims, init_conds.adiabatic_index, i, drive);
+        let s = physics::geometric_source(prims, init_conds.adiabatic_index, i, drive, init_conds.relativity);
 
         l_rho[i] =  s.0 - (f_vec[i].0 - f_vec[i-1].0) / dr;
         l_m1[i]  =  s.1 - (f_vec[i].1 - f_vec[i-1].1) / dr;
@@ -453,21 +483,20 @@ pub fn l_function(prims: &Primitives, init_conds: &InitConds, drive: &Driver) ->
 ///     prim_r (Cell5): the primitive variables for the right cell
 ///     a_ind (f64): the adiabatic index
 ///     dr (f64): the width of a cell
+///     rel (bool): true if the effects of relativity are desired
 /// Output:
 ///     dt (f64): the timestep allowed for those cells
 /// Description:
 ///     This function uses the sound_speed and tuple_max functions to determine
 ///     the timestep satisfied by the Courant-Friedrich-Levy condition.
-pub fn compute_time_step(prim_l: Cell5, prim_r: Cell5, a_ind: f64, dr: f64) -> f64 {
-    let cf_l = physics::sound_speed(prim_l, a_ind);
+pub fn compute_time_step(prim_l: Cell5, prim_r: Cell5, a_ind: f64, dr: f64, rel: bool) -> f64 {
+    let cf_l = physics::sound_speed(prim_l, a_ind, rel);
 
-    let plus_l = cf_l + prim_l.2;
-    let minus_l = prim_l.2 - cf_l;
+    let (minus_l, plus_l) = physics::wave_speed(prim_l.2, cf_l, rel);
 
-    let cf_r = physics::sound_speed(prim_r, a_ind); 
+    let cf_r = physics::sound_speed(prim_r, a_ind, rel); 
 
-    let plus_r = cf_r + prim_r.2; 
-    let minus_r = prim_r.2 - cf_r;
+    let (minus_r, plus_r) = physics::wave_speed(prim_r.2, cf_r, rel);
 
     let a_plus = tuple_max((0.0, plus_l, plus_r));
     let a_minus = tuple_max((0.0, -minus_l, -minus_r));
@@ -502,7 +531,7 @@ pub fn determine_t_step(prims: &Primitives, init_conds: &InitConds, drive: &Driv
             let prim_fill_1 = cell_loc(prims, i);
             let prim_fill_2 = cell_loc(prims, i+1);
 
-            let dt_check = compute_time_step(prim_fill_1, prim_fill_2, init_conds.adiabatic_index, dr);
+            let dt_check = compute_time_step(prim_fill_1, prim_fill_2, init_conds.adiabatic_index, dr, init_conds.relativity);
 
             assert!(
                 dt_check.is_finite(),
@@ -554,7 +583,7 @@ pub fn rk_step(prims: &Primitives, cons: &Conserved, init_conds: &InitConds, dri
         e: con0_e,
     };
 
-    let mut prims_1 = physics::prims_from_cons(&cons0, init_conds, drive);
+    let mut prims_1 = physics::prims_from_cons(prims, &cons0, init_conds, drive);
     boundary_conds(&mut prims_1, init_conds, drive);
 
     let l1 = l_function(&prims_1, init_conds, drive);
@@ -583,7 +612,7 @@ pub fn rk_step(prims: &Primitives, cons: &Conserved, init_conds: &InitConds, dri
         e: con1_e,
     };
 
-    let mut prims_2 = physics::prims_from_cons(&cons1, init_conds, drive);
+    let mut prims_2 = physics::prims_from_cons(&prims_1, &cons1, init_conds, drive);
     boundary_conds(&mut prims_2, init_conds, drive);
 
     let l2 = l_function(&prims_2, init_conds, drive);

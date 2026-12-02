@@ -2,8 +2,14 @@
 This is the main file of the relativistic hydrocode that I wrote
 for my general relativity class.
 
+To Do List:
+Gravity
+Special Relativity
+Update Doc Strings
+Write README
+
 Author: Brayden JoHantgen
-Last Update: 11/18/26
+Last Update: 12/2/26
 */
 
 ////////////
@@ -22,7 +28,7 @@ pub mod test_conds;
 /////////////////////////////
 fn main() {
     // Initial Conditions
-    let init_setup = test_conds::sod_shock();
+    let init_setup = test_conds::weak_relativistic_blast_wave();
 
     let drive = simulation::Driver{
                 cfl: 0.3,
@@ -35,8 +41,8 @@ fn main() {
 
     // Print Error Checking
     //let test_prims = simulation::init_prims(&init_setup, &drive);
-    //let test_value = physics::cons_from_prims(&test_prims, &init_setup, &drive);
-    //println!("{:?}", test_prims);
+    //let test_value1 = simulation::cell_loc(&test_prims, 999);
+    //println!("{:?}", test_value1);
 
     // Simulation Prerequisites
     let before = Instant::now();
@@ -61,7 +67,7 @@ fn main() {
         dt = simulation::determine_t_step(&prims, &init_setup, &drive);
 
         cons = simulation::rk_step(&prims, &cons, &init_setup, &drive, dt);
-        prims = physics::prims_from_cons(&cons, &init_setup, &drive);
+        prims = physics::prims_from_cons(&prims, &cons, &init_setup, &drive);
         simulation::boundary_conds(&mut prims, &init_setup, &drive);
 
         t += dt;
@@ -77,4 +83,5 @@ fn main() {
     }
 
     simulation::run_diagnostics(&drive, before.elapsed().as_millis() as f64, step_count);
+
 }
